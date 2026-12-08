@@ -15,17 +15,19 @@ public static class DependencyInjection
 {
     public static IServiceCollection AddInfrastructure(this IServiceCollection services, string connectionString)
     {
-        services.AddDbContext<FitnessDbContext>(o => o.UseSqlite(connectionString));
+        // Singleton: системний час
         services.AddSingleton(TimeProvider.System);
 
+        // Scoped: DbContext і все, що працює з ним, — один екземпляр на HTTP-запит
+        services.AddDbContext<FitnessDbContext>(o => o.UseSqlite(connectionString));
         services.AddScoped<IMemberStore, SqliteMemberStore>();
         services.AddScoped<IClassStore, SqliteClassStore>();
         services.AddScoped<INotificationStore, SqliteNotificationStore>();
-        services.AddScoped<IMembershipGateway, MembershipGateway>();
+        services.AddScoped<IMembershipGateway, MembershipGateway>(); // залежить від Scoped IMembershipStatus
 
-        // Шина подій і журнал усіх подій
-        services.AddScoped<IEventBus, InProcessEventBus>();
-        services.AddScoped(typeof(IEventHandler<>), typeof(EventLogHandler<>));
+        // Singleton: шина подій і журнал подій
+        services.AddSingleton<IEventBus, InProcessEventBus>();
+        services.AddSingleton(typeof(IEventHandler<>), typeof(EventLogHandler<>));
         return services;
     }
 }

@@ -7,17 +7,18 @@ using FitnessClub.Domain.Membership;
 namespace FitnessClub.Application.Membership;
 
 // Сценарії контексту Membership
-public sealed class MemberService(IMemberStore store, IMembershipPlanCatalog plans, IEventBus events, TimeProvider clock)
+public sealed class MemberService(IMemberStore store, IMembershipPlanCatalog plans, IMemberMapper mapper, IEventBus events,
+    TimeProvider clock)
     : IMemberService
 {
     private DateTime Now => clock.GetLocalNow().DateTime;
     private DateOnly Today => DateOnly.FromDateTime(Now);
 
     public async Task<IReadOnlyList<MemberDto>> List(CancellationToken ct = default) =>
-        (await store.List(ct)).Select(m => MemberMapper.ToDto(m, Today)).ToArray();
+        (await store.List(ct)).Select(mapper.ToDto).ToArray();
 
     public async Task<MemberDto> Get(Guid id, CancellationToken ct = default) =>
-        MemberMapper.ToDto(await Load(id, ct), Today);
+        mapper.ToDto(await Load(id, ct));
 
     public async Task<MemberDto> Register(string? fullName, string? email, CancellationToken ct = default)
     {
@@ -29,7 +30,7 @@ public sealed class MemberService(IMemberStore store, IMembershipPlanCatalog pla
         await store.Save(ct);
         // Подія публікується лише після успішного збереження
         await events.Publish(new MemberRegistered(member.Id, member.Name.Value, Now), ct);
-        return MemberMapper.ToDto(member, Today);
+        return mapper.ToDto(member);
     }
 
     public async Task<MemberDto> BuySubscription(Guid memberId, string? plan, DateOnly? startDate, CancellationToken ct = default)
@@ -40,7 +41,7 @@ public sealed class MemberService(IMemberStore store, IMembershipPlanCatalog pla
         await store.Save(ct);
         await events.Publish(new SubscriptionPurchased(member.Id, subscription.Plan,
             subscription.StartDate, subscription.EndDate, Now), ct);
-        return MemberMapper.ToDto(member, Today);
+        return mapper.ToDto(member);
     }
 
     private async Task<Member> Load(Guid id, CancellationToken ct) =>

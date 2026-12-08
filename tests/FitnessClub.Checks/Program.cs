@@ -100,7 +100,29 @@ services.AddSingleton<TimeProvider>(new FixedClock(now)); // замінює си
 // Додатковий обробник лише для перевірок: запам'ятовує всі опубліковані події
 services.AddSingleton(published);
 services.AddScoped(typeof(IEventHandler<>), typeof(RecordingHandler<>));
-await using var provider = services.BuildServiceProvider();
+// Та сама перевірка графа, що й у WebApi: усі залежності зареєстровано, Scoped не потрапляє в Singleton
+var validation = new ServiceProviderOptions { ValidateOnBuild = true, ValidateScopes = true };
+await using var provider = services.BuildServiceProvider(validation);
+
+// --- DI: життєві цикли компонентів ---
+using (var scope1 = provider.CreateScope())
+using (var scope2 = provider.CreateScope())
+{
+    var a = scope1.ServiceProvider;
+    var b = scope2.ServiceProvider;
+    Check(ReferenceEquals(a.GetRequiredService<IMemberService>(), a.GetRequiredService<IMemberService>())
+        && !ReferenceEquals(a.GetRequiredService<IMemberService>(), b.GetRequiredService<IMemberService>()),
+        "Scoped: один сервіс у межах запиту, різні — для різних запитів");
+    Check(ReferenceEquals(a.GetRequiredService<FitnessDbContext>(), a.GetRequiredService<FitnessDbContext>()),
+        "Scoped: сховища одного запиту працюють з одним DbContext");
+    Check(ReferenceEquals(a.GetRequiredService<INotificationSender>(), a.GetRequiredService<INotificationReader>()),
+        "INotificationSender і INotificationReader — один NotificationService у межах запиту");
+    Check(!ReferenceEquals(a.GetRequiredService<IMemberMapper>(), a.GetRequiredService<IMemberMapper>()),
+        "Transient: мапер створюється під кожне звернення");
+    Check(ReferenceEquals(a.GetRequiredService<IEventBus>(), b.GetRequiredService<IEventBus>())
+        && ReferenceEquals(a.GetRequiredService<IMembershipPlanCatalog>(), b.GetRequiredService<IMembershipPlanCatalog>()),
+        "Singleton: шина подій і каталог типів спільні для всіх запитів");
+}
 
 int Count<T>() where T : IEvent => published.OfType<T>().Count();
 try
@@ -161,6 +183,8 @@ try
         await classes.CancelBooking(classId, olenaId);
         Check(Count<BookingCancelled>() == 1 && (await notifications.ListForMember(olenaId)).Last().Text.Contains("скасовано"),
             "Скасування -> подія BookingCancelled і сповіщення");
+        Check(await sp.GetRequiredService<FitnessDbContext>().Set<Booking>().CountAsync() == 0,
+            "Скасований запис видалено з БД, а не залишено без заняття");
 
         await classes.Book(classId, olenaId);
         await RejectAsync<DomainRuleException>(() => classes.Book(classId, olenaId), "Правила діють після завантаження з БД");

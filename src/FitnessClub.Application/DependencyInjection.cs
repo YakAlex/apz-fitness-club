@@ -16,22 +16,27 @@ public static class DependencyInjection
 {
     public static IServiceCollection AddApplication(this IServiceCollection services)
     {
-        // Типи абонементів
+        // Singleton: типи абонементів і каталог не змінюються
         services.AddSingleton<MembershipPlan, MonthlyPlan>();
         services.AddSingleton<MembershipPlan, QuarterlyPlan>();
         services.AddSingleton<MembershipPlan, AnnualPlan>();
         services.AddSingleton<IMembershipPlanCatalog, MembershipPlanCatalog>();
 
-        // Контекст Membership
+        // Transient: мапери без стану
+        services.AddTransient<IMemberMapper, MemberMapper>();
+        services.AddTransient<IClassMapper, ClassMapper>();
+
+        // Scoped: сервіси працюють з БД у межах одного запиту
         services.AddScoped<IMemberService, MemberService>();
         services.AddScoped<IMembershipStatus, MembershipStatusService>();
-
-        // Контекст Training
         services.AddScoped<IClassService, ClassService>();
 
-        // Контекст Notifications
-        services.AddScoped<INotificationSender, NotificationService>();
-        services.AddScoped<INotificationReader, NotificationService>();
+        // Один NotificationService на запит під двома інтерфейсами
+        services.AddScoped<NotificationService>();
+        services.AddScoped<INotificationSender>(sp => sp.GetRequiredService<NotificationService>());
+        services.AddScoped<INotificationReader>(sp => sp.GetRequiredService<NotificationService>());
+
+        // Scoped: обробники подій
         services.AddScoped<IEventHandler<MemberRegistered>, WelcomeNotificationHandler>();
         services.AddScoped<IEventHandler<SubscriptionPurchased>, SubscriptionNotificationHandler>();
         services.AddScoped<IEventHandler<ClassBooked>, BookingConfirmationHandler>();

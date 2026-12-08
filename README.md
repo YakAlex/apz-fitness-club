@@ -68,6 +68,18 @@ Training не знає моделі `Member`: у записі на занятт�
 | ISP | `NotificationService` надає вузькі контракти: `INotificationSender` для обробників подій, `INotificationReader` для контролера |
 | DIP | контролери залежать від `IMemberService`, `IClassService`, `INotificationReader`; обробники — від `INotificationSender`; `MemberService` — від `IMembershipPlanCatalog` |
 
+## Впровадження залежностей
+
+Усі залежності передаються через конструктор, контейнер налаштовують `AddApplication()` і `AddInfrastructure()`. Під час запуску контейнер перевіряє граф (`ValidateOnBuild`, `ValidateScopes`).
+
+| Життєвий цикл | Компоненти | Чому |
+|---|---|---|
+| Singleton | `TimeProvider`, типи абонементів і `IMembershipPlanCatalog`, `IEventBus`, `EventLogHandler<T>`, обробники винятків | без стану або незмінні, спільні для всього застосунку |
+| Scoped | `FitnessDbContext`, сховища, `MembershipGateway`, сценарії (`IMemberService`, `IClassService`, `IMembershipStatus`), `NotificationService`, обробники сповіщень, `DemoDataSeeder` | працюють з одним `DbContext` у межах запиту |
+| Transient | `IMemberMapper`, `IClassMapper` | легкі, без стану, створюються під кожне звернення |
+
+`InProcessEventBus` (Singleton) не утримує Scoped-обробники: для кожної події він відкриває власну область DI.
+
 ## Запуск
 
 Потрібен .NET 10 SDK.
