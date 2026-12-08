@@ -1,0 +1,74 @@
+# FitnessClub
+
+Наскрізний проєкт з дисципліни «Архітектура програмного забезпечення»: ASP.NET Core Web API фітнес-клубу, побудований за принципами Clean Architecture та Domain-Driven Design.
+
+Виконав: Якименко Олександр Олегович, група ТЦР-31.
+
+## Предметна область
+
+Фітнес-клуб продає абонементи та проводить групові заняття. Учасник реєструється, оформлює абонемент і записується на заняття за розкладом.
+
+## Bounded contexts
+
+| Контекст | Відповідальність | Модель |
+|---|---|---|
+| **Membership** | учасники клубу та їхні абонементи | `Member` (корінь агрегату), `Subscription`, `PersonName`, `Email`, `MembershipPlan` |
+| **Training** | розклад групових занять і записи на них | `GroupClass` (корінь агрегату), `Booking`, `ClassTitle` |
+
+Training не знає моделі `Member`: у записі на заняття зберігається лише `MemberId`. Контексти взаємодіють через контракти:
+
+- `IMembershipStatus` (Application/Membership) — публічний контракт Membership: «чи має учасник дійсний абонемент на дату»;
+- `IMembershipGateway` (Application/Training) — потреба Training, сформульована його термінами: «чи може учасник відвідати заняття»;
+- `MembershipGateway` (Infrastructure/Integration) — адаптер, що з'єднує ці контракти.
+
+## Бізнес-правила
+
+**Membership**
+- ім'я учасника — 2–100 символів, пошта коректна й унікальна;
+- абонемент: Monthly / Quarterly / Annual (1 / 3 / 12 місяців), не можна оформити заднім числом;
+- абонементи одного учасника не перетинаються в часі.
+
+**Training**
+- заняття планується лише на майбутнє, тривалість 30–180 хв, місткість 1–50, тренер обов'язковий;
+- записатися може учасник із дійсним абонементом на дату заняття (правило між контекстами);
+- повторний запис, запис на заповнене або вже розпочате заняття заборонені;
+- скасувати запис можна не пізніше ніж за 2 години до початку.
+
+## Шари
+
+| Проєкт | Відповідальність | Залежить від |
+|---|---|---|
+| `FitnessClub.Domain` | агрегати, Value Objects, бізнес-правила | — |
+| `FitnessClub.Application` | сценарії (`MemberService`, `ClassService`), контракти збереження, DTO | Domain |
+| `FitnessClub.Infrastructure` | EF Core + SQLite, реалізації сховищ, адаптер між контекстами | Application |
+| `FitnessClub.WebApi` | контролери, обробка помилок, реєстрація залежностей | Application, Infrastructure |
+
+## Запуск
+
+Потрібен .NET 10 SDK.
+
+```powershell
+dotnet run --project src/FitnessClub.WebApi --launch-profile FitnessClub
+```
+
+Swagger UI: http://localhost:5090/swagger. Сценарії через HTTP (у другому терміналі): `./demo.ps1`.
+
+Перевірки доменних правил і збереження:
+
+```powershell
+dotnet run --project tests/FitnessClub.Checks
+```
+
+## Маршрути
+
+| Метод і адреса | Призначення |
+|---|---|
+| `GET /api/members`, `GET /api/members/{id}` | учасники |
+| `POST /api/members` | реєстрація `{"fullName":"...","email":"..."}` |
+| `POST /api/members/{id}/subscriptions` | абонемент `{"plan":"Monthly","startDate":"2026-12-08"}` |
+| `GET /api/classes`, `GET /api/classes/{id}` | розклад занять |
+| `POST /api/classes` | нове заняття `{"title":"...","coach":"...","startsAt":"...","durationMinutes":60,"capacity":10}` |
+| `POST /api/classes/{id}/bookings` | запис `{"memberId":"..."}` |
+| `DELETE /api/classes/{id}/bookings/{memberId}` | скасування запису |
+
+Помилки: 400 — порушення бізнес-правила, 404 — об'єкт не знайдено, 409 — конфлікт (дубль пошти, одночасна зміна).

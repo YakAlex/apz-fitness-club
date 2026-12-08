@@ -1,0 +1,9 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Консольні перевірки доменних правил і збереження в SQLite -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../src/FitnessClub.Infrastructure/FitnessClub.Infrastructure.csproj" />
+  </ItemGroup>
+</Project>
