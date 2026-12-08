@@ -11,8 +11,13 @@ function Send($Method, $Path, $Body) {
     } catch {
         $reader = New-Object IO.StreamReader($_.Exception.Response.GetResponseStream(), [Text.Encoding]::UTF8)
         $msg = $reader.ReadToEnd()
-        try { $msg = ($msg | ConvertFrom-Json).error } catch { }
+        $errors = $null
+        try {
+            $j = $msg | ConvertFrom-Json
+            if ($j.errors) { $msg = $j.title; $errors = $j.errors.PSObject.Properties } else { $msg = $j.error }
+        } catch { }
         Write-Host "  HTTP $([int]$_.Exception.Response.StatusCode): $msg" -ForegroundColor Yellow
+        foreach ($e in $errors) { Write-Host "    $($e.Name): $($e.Value -join ' ')" -ForegroundColor Yellow }
     }
 }
 
@@ -20,44 +25,51 @@ Write-Host '1. Реєстрація учасника (Membership)'
 $m = Send Post '/api/members' @{ fullName = 'Тарас Шевчук'; email = "taras.$(Get-Random)@example.com" }
 Write-Host "  id=$($m.id), активний абонемент: $($m.hasActiveSubscription)"
 
-Write-Host '2. Заняття на завтра на 1 місце (Training)'
+Write-Host '2. Реєстрація з порожнім іменем і некоректною поштою -> очікуємо 400 (FluentValidation)'
+Send Post '/api/members' @{ fullName = ''; email = 'taras.example.com' } | Out-Null
+
+Write-Host '3. Заняття на завтра на 1 місце (Training)'
 $start = (Get-Date).Date.AddDays(1).AddHours(19).ToString('yyyy-MM-ddTHH:mm:ss')
 $c = Send Post '/api/classes' @{ title = 'Кросфіт'; coach = 'Андрій Мельник'; startsAt = $start; durationMinutes = 60; capacity = 1 }
 Write-Host "  id=$($c.id), вільних місць: $($c.freePlaces)"
 
-Write-Host '3. Запис без абонемента -> очікуємо 400'
+Write-Host '4. Заняття о 21:30 на 60 хв (клуб працює до 22:00) -> очікуємо 400'
+$late = (Get-Date).Date.AddDays(1).AddHours(21.5).ToString('yyyy-MM-ddTHH:mm:ss')
+Send Post '/api/classes' @{ title = 'Пізній кросфіт'; coach = 'Андрій Мельник'; startsAt = $late; durationMinutes = 60; capacity = 5 } | Out-Null
+
+Write-Host '5. Запис без абонемента -> очікуємо 400'
 Send Post "/api/classes/$($c.id)/bookings" @{ memberId = $m.id } | Out-Null
 
-Write-Host '4. Невідомий тип абонемента -> очікуємо 400 (перелік типів дає каталог)'
+Write-Host '6. Невідомий тип абонемента -> очікуємо 400 (семантична перевірка за каталогом)'
 Send Post "/api/members/$($m.id)/subscriptions" @{ plan = 'Weekly' } | Out-Null
 
-Write-Host '5. Оформлення місячного абонемента'
+Write-Host '7. Оформлення місячного абонемента'
 $m = Send Post "/api/members/$($m.id)/subscriptions" @{ plan = 'Monthly' }
 Write-Host "  абонемент: $($m.subscriptions[0].plan) $($m.subscriptions[0].startDate) - $($m.subscriptions[0].endDate), чинний до: $($m.activeUntil)"
 
-Write-Host '6. Запис з абонементом -> успіх'
+Write-Host '8. Запис з абонементом -> успіх'
 $b = Send Post "/api/classes/$($c.id)/bookings" @{ memberId = $m.id }
 Write-Host "  заняття: $($b.classTitle), вільних місць: $($b.classFreePlaces), учасник: $($b.memberId)"
 
-Write-Host '7. Повторний запис -> очікуємо 400'
+Write-Host '9. Повторний запис -> очікуємо 400'
 Send Post "/api/classes/$($c.id)/bookings" @{ memberId = $m.id } | Out-Null
 
-Write-Host '8. Абонемент, що перетинається з чинним -> очікуємо 400'
+Write-Host '10. Абонемент, що перетинається з чинним -> очікуємо 400'
 Send Post "/api/members/$($m.id)/subscriptions" @{ plan = 'Annual' } | Out-Null
 
-Write-Host '9. Повторна реєстрація з тією ж поштою -> очікуємо 409'
+Write-Host '11. Повторна реєстрація з тією ж поштою -> очікуємо 409'
 Send Post '/api/members' @{ fullName = 'Інший Тарас'; email = $m.email } | Out-Null
 
-Write-Host '10. Неіснуюче заняття -> очікуємо 404'
+Write-Host '12. Неіснуюче заняття -> очікуємо 404'
 Send Get "/api/classes/$([guid]::NewGuid())" | Out-Null
 
-Write-Host '11. Скасування запису'
+Write-Host '13. Скасування запису'
 $c = Send Delete "/api/classes/$($c.id)/bookings/$($m.id)"
 Write-Host "  вільних місць: $($c.freePlaces), записів: $(@($c.bookings).Count)"
 
-Write-Host '12. Сповіщення учасника (створені обробниками подій)'
+Write-Host '14. Сповіщення учасника (створені обробниками подій)'
 Send Get "/api/members/$($m.id)/notifications" | ForEach-Object { Write-Host "  - $($_.text)" }
 
-Write-Host '13. Рядок списку учасників (окремий DTO: без пошти та історії абонементів)'
+Write-Host '15. Рядок списку учасників (окремий DTO: без пошти та історії абонементів)'
 $row = Send Get '/api/members' | Where-Object { $_.id -eq $m.id }
 Write-Host "  поля: $($row.PSObject.Properties.Name -join ', ')"

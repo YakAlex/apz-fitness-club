@@ -2,6 +2,7 @@ using FitnessClub.Application;
 using FitnessClub.Infrastructure;
 using FitnessClub.WebApi.Errors;
 using FitnessClub.WebApi.Persistence;
+using FitnessClub.WebApi.Validation;
 
 // Точка складання: з'єднує шари
 var builder = WebApplication.CreateBuilder(args);
@@ -25,7 +26,9 @@ builder.Services.AddExceptionHandler<NotFoundExceptionHandler>();
 builder.Services.AddExceptionHandler<ConflictExceptionHandler>();
 builder.Services.AddProblemDetails();
 
-builder.Services.AddControllers();
+// Кожна команда перевіряється валідатором до виконання сценарію
+builder.Services.AddControllers(o => o.Filters.Add<ValidationFilter>())
+    .ConfigureApiBehaviorOptions(o => o.InvalidModelStateResponseFactory = c => ValidationFilter.Problem(c.ModelState));
 builder.Services.AddEndpointsApiExplorer();
 builder.Services.AddSwaggerGen();
 

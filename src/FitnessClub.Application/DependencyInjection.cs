@@ -7,6 +7,7 @@ using FitnessClub.Application.Notifications.Handlers;
 using FitnessClub.Application.Training;
 using FitnessClub.Application.Training.Events;
 using FitnessClub.Domain.Membership.Plans;
+using FluentValidation;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace FitnessClub.Application;
@@ -24,6 +25,9 @@ public static class DependencyInjection
 
         // AutoMapper: профілі та резолвери з цієї збірки
         services.AddAutoMapper(_ => { }, typeof(DependencyInjection).Assembly);
+
+        // FluentValidation: усі валідатори команд з цієї збірки (Scoped)
+        services.AddValidatorsFromAssembly(typeof(DependencyInjection).Assembly);
 
         // Scoped: сервіси працюють з БД у межах одного запиту
         services.AddScoped<IMemberService, MemberService>();

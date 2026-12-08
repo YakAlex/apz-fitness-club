@@ -17,6 +17,7 @@ using FitnessClub.Domain.Training;
 using FitnessClub.Infrastructure;
 using FitnessClub.Infrastructure.Persistence;
 using FitnessClub.Infrastructure.Persistence.Repositories;
+using FluentValidation;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 
@@ -152,6 +153,35 @@ using (var scope = provider.CreateScope())
     var card = mapper.Map<ClassDetailsDto>(yogaClass);
     Check(card.Title == "Йога" && card.EndsAt == now.AddDays(1).AddMinutes(90) && card.Bookings.Single().MemberId == yogaBooking.MemberId,
         "Заняття -> DTO: обчислюване поле EndsAt і вкладена колекція записів");
+}
+
+// --- Валідація команд (FluentValidation) ---
+using (var scope = provider.CreateScope())
+{
+    var sp = scope.ServiceProvider;
+    Check(sp.GetService<IValidator<RegisterMemberCommand>>() is not null && sp.GetService<IValidator<BuySubscriptionCommand>>() is not null
+        && sp.GetService<IValidator<ScheduleClassCommand>>() is not null && sp.GetService<IValidator<BookClassCommand>>() is not null,
+        "Для кожної команди зареєстровано валідатор");
+
+    var register = sp.GetRequiredService<IValidator<RegisterMemberCommand>>();
+    Check(register.Validate(new RegisterMemberCommand("Олена Коваль", "olena@example.com")).IsValid, "Коректна команда реєстрації проходить валідацію");
+    var errors = register.Validate(new RegisterMemberCommand("", "olena.example.com")).Errors;
+    Check(errors.Count == 2 && errors[0].PropertyName == "FullName" && errors[1].ErrorMessage == "Некоректний формат електронної пошти.",
+        "Синтаксична валідація: усі помилки команди повертаються разом із назвами полів");
+
+    var buy = sp.GetRequiredService<IValidator<BuySubscriptionCommand>>();
+    Check(buy.Validate(new BuySubscriptionCommand("Weekly", null)).Errors.Single().ErrorMessage == "Невідомий тип абонемента. Допустимі: Monthly, Quarterly, Annual."
+        && !buy.Validate(new BuySubscriptionCommand("monthly", today.AddDays(-1))).IsValid && buy.Validate(new BuySubscriptionCommand("monthly", null)).IsValid,
+        "Семантична валідація: тип абонемента з каталогу, дата початку не в минулому");
+
+    var schedule = sp.GetRequiredService<IValidator<ScheduleClassCommand>>();
+    var tomorrow = today.AddDays(1);
+    Check(schedule.Validate(new ScheduleClassCommand("Йога", "Ірина Савчук", tomorrow.ToDateTime(new TimeOnly(20, 30)), 90, 10)).IsValid
+        && schedule.Validate(new ScheduleClassCommand("Йога", "Ірина Савчук", tomorrow.ToDateTime(new TimeOnly(21, 30)), 60, 10)).Errors.Single().PropertyName == "StartsAt"
+        && !schedule.Validate(new ScheduleClassCommand("Йога", "Ірина Савчук", tomorrow.ToDateTime(new TimeOnly(6, 30)), 60, 10)).IsValid,
+        "Семантичне правило з двох полів: заняття лише в години роботи клубу (07:00–22:00)");
+    var bad = schedule.Validate(new ScheduleClassCommand(" ", "Тренер", now.AddHours(-1), 10, 0)).Errors.Select(e => e.PropertyName).ToArray();
+    Check(bad.SequenceEqual(["Title", "DurationMinutes", "Capacity", "StartsAt"]), "Некоректне заняття: помилки назви, тривалості, місткості й дати разом");
 }
 
 int Count<T>() where T : IEvent => published.OfType<T>().Count();
