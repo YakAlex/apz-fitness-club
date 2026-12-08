@@ -55,7 +55,7 @@ Training не знає моделі `Member`: у записі на занятт�
 |---|---|---|
 | `FitnessClub.Domain` | агрегати, Value Objects, бізнес-правила | — |
 | `FitnessClub.Application` | сценарії та їхні інтерфейси (`IMemberService`, `IClassService`), контракти збереження, DTO, `AddApplication()` | Domain |
-| `FitnessClub.Infrastructure` | EF Core + SQLite, реалізації сховищ, адаптер між контекстами, шина подій, `AddInfrastructure()` | Application |
+| `FitnessClub.Infrastructure` | EF Core + SQLite, репозиторії та `EfUnitOfWork`, адаптер між контекстами, шина подій, `AddInfrastructure()` | Application |
 | `FitnessClub.WebApi` | контролери, обробники винятків, початкові дані, точка складання | Application, Infrastructure |
 
 ## Принципи SOLID
@@ -68,6 +68,20 @@ Training не знає моделі `Member`: у записі на занятт�
 | ISP | `NotificationService` надає вузькі контракти: `INotificationSender` для обробників подій, `INotificationReader` для контролера |
 | DIP | контролери залежать від `IMemberService`, `IClassService`, `INotificationReader`; обробники — від `INotificationSender`; `MemberService` — від `IMembershipPlanCatalog` |
 
+## Доступ до даних: Repository і Unit of Work
+
+Прикладний шар працює лише з абстракціями з `Application/Common/Persistence` і контекстів:
+
+| Абстракція (Application) | Реалізація (Infrastructure) | Призначення |
+|---|---|---|
+| `IRepository<T>` | `EfRepository<T>` | `GetById`, `List`, `Add` для агрегату |
+| `IMemberRepository` | `MemberRepository` | учасники з абонементами, `IsEmailTaken` |
+| `IGroupClassRepository` | `GroupClassRepository` | заняття із записами |
+| `INotificationRepository` | `NotificationRepository` | сповіщення, `ListForMember` |
+| `IUnitOfWork` | `EfUnitOfWork` | атомарна фіксація змін операції; конфлікти EF/SQLite → `ConflictException` (409) |
+
+Репозиторії самі нічого не записують: сценарій виконує доменну дію, а потім викликає `IUnitOfWork.SaveChanges`.
+
 ## Впровадження залежностей
 
 Усі залежності передаються через конструктор, контейнер налаштовують `AddApplication()` і `AddInfrastructure()`. Під час запуску контейнер перевіряє граф (`ValidateOnBuild`, `ValidateScopes`).
@@ -75,7 +89,7 @@ Training не знає моделі `Member`: у записі на занятт�
 | Життєвий цикл | Компоненти | Чому |
 |---|---|---|
 | Singleton | `TimeProvider`, типи абонементів і `IMembershipPlanCatalog`, `IEventBus`, `EventLogHandler<T>`, обробники винятків | без стану або незмінні, спільні для всього застосунку |
-| Scoped | `FitnessDbContext`, сховища, `MembershipGateway`, сценарії (`IMemberService`, `IClassService`, `IMembershipStatus`), `NotificationService`, обробники сповіщень, `DemoDataSeeder` | працюють з одним `DbContext` у межах запиту |
+| Scoped | `FitnessDbContext`, репозиторії, `IUnitOfWork`, `MembershipGateway`, сценарії (`IMemberService`, `IClassService`, `IMembershipStatus`), `NotificationService`, обробники сповіщень, `DemoDataSeeder` | працюють з одним `DbContext` у межах запиту |
 | Transient | `IMemberMapper`, `IClassMapper` | легкі, без стану, створюються під кожне звернення |
 
 `InProcessEventBus` (Singleton) не утримує Scoped-обробники: для кожної події він відкриває власну область DI.

@@ -1,6 +1,7 @@
 using FitnessClub.Application;
 using FitnessClub.Application.Common;
 using FitnessClub.Application.Common.Events;
+using FitnessClub.Application.Common.Persistence;
 using FitnessClub.Application.Membership;
 using FitnessClub.Application.Membership.Events;
 using FitnessClub.Application.Membership.Plans;
@@ -14,6 +15,7 @@ using FitnessClub.Domain.Membership.Plans;
 using FitnessClub.Domain.Training;
 using FitnessClub.Infrastructure;
 using FitnessClub.Infrastructure.Persistence;
+using FitnessClub.Infrastructure.Persistence.Repositories;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 
@@ -114,7 +116,7 @@ using (var scope2 = provider.CreateScope())
         && !ReferenceEquals(a.GetRequiredService<IMemberService>(), b.GetRequiredService<IMemberService>()),
         "Scoped: один сервіс у межах запиту, різні — для різних запитів");
     Check(ReferenceEquals(a.GetRequiredService<FitnessDbContext>(), a.GetRequiredService<FitnessDbContext>()),
-        "Scoped: сховища одного запиту працюють з одним DbContext");
+        "Scoped: репозиторії та Unit of Work одного запиту працюють з одним DbContext");
     Check(ReferenceEquals(a.GetRequiredService<INotificationSender>(), a.GetRequiredService<INotificationReader>()),
         "INotificationSender і INotificationReader — один NotificationService у межах запиту");
     Check(!ReferenceEquals(a.GetRequiredService<IMemberMapper>(), a.GetRequiredService<IMemberMapper>()),
@@ -190,17 +192,57 @@ try
         await RejectAsync<DomainRuleException>(() => classes.Book(classId, olenaId), "Правила діють після завантаження з БД");
         await RejectAsync<NotFoundException>(() => classes.Get(Guid.NewGuid()), "Відсутнє заняття -> 404");
     }
+    // --- Repository + Unit of Work ---
+    Member trainee, rival;
+    GroupClass pilates;
+    using (var scope = provider.CreateScope())
+    {
+        var sp = scope.ServiceProvider;
+        trainee = new Member(new PersonName("Марко Лисенко"), new Email("marko@example.com"), today);
+        await sp.GetRequiredService<IMemberRepository>().Add(trainee, default);
+        // Без SaveChanges репозиторій нічого не записує: зміни лише відстежуються
+        using (var other = provider.CreateScope())
+            Check(await other.ServiceProvider.GetRequiredService<IMemberRepository>().GetById(trainee.Id, default) is null,
+                "Репозиторій не фіксує зміни сам: без IUnitOfWork їх немає в БД");
+        pilates = new GroupClass(new ClassTitle("Пілатес"), "Ірина Савчук", now.AddDays(2), 60, 8, now);
+        await sp.GetRequiredService<IGroupClassRepository>().Add(pilates, default);
+        await sp.GetRequiredService<IUnitOfWork>().SaveChanges(default);
+    }
+    using (var scope = provider.CreateScope())
+    {
+        var sp = scope.ServiceProvider;
+        Check(await sp.GetRequiredService<IMemberRepository>().GetById(trainee.Id, default) is not null
+            && await sp.GetRequiredService<IGroupClassRepository>().GetById(pilates.Id, default) is not null,
+            "Unit of Work зберіг зміни двох репозиторіїв одним викликом");
+        Check(await sp.GetRequiredService<IMemberRepository>().IsEmailTaken(new Email("MARKO@example.com"), default),
+            "IsEmailTaken знаходить зайняту пошту без урахування регістру");
+    }
+    using (var scope = provider.CreateScope())
+    {
+        var sp = scope.ServiceProvider;
+        // Друге заняття і учасник з уже зайнятою поштою (минаючи перевірку сценарію) в одній операції
+        rival = new Member(new PersonName("Марко Двійник"), new Email("marko@example.com"), today);
+        var yoga = new GroupClass(new ClassTitle("Стретчинг"), "Ірина Савчук", now.AddDays(3), 45, 8, now);
+        await sp.GetRequiredService<IGroupClassRepository>().Add(yoga, default);
+        await sp.GetRequiredService<IMemberRepository>().Add(rival, default);
+        await RejectAsync<ConflictException>(() => sp.GetRequiredService<IUnitOfWork>().SaveChanges(default),
+            "Порушення унікальності -> ConflictException без витоку винятку EF");
+        using var check = provider.CreateScope();
+        Check(await check.ServiceProvider.GetRequiredService<IGroupClassRepository>().GetById(yoga.Id, default) is null,
+            "Атомарність: через помилку не збережено жодної зміни операції");
+    }
+
     // Два запити одночасно прочитали заняття з останнім вільним місцем
     await using var first = new FitnessDbContext(options);
     await using var second = new FitnessDbContext(options);
-    var firstStore = new SqliteClassStore(first);
-    var secondStore = new SqliteClassStore(second);
-    var copy1 = (await firstStore.Find(classId, default))!;
-    var copy2 = (await secondStore.Find(classId, default))!;
+    var firstRepository = new GroupClassRepository(first);
+    var secondRepository = new GroupClassRepository(second);
+    var copy1 = (await firstRepository.GetById(classId, default))!;
+    var copy2 = (await secondRepository.GetById(classId, default))!;
     copy1.Book(Guid.NewGuid(), now);
     copy2.Book(Guid.NewGuid(), now);
-    await firstStore.Save(default);
-    await RejectAsync<ConflictException>(() => secondStore.Save(default), "Одночасний запис на останнє місце відхилено");
+    await new EfUnitOfWork(first).SaveChanges(default);
+    await RejectAsync<ConflictException>(() => new EfUnitOfWork(second).SaveChanges(default), "Одночасний запис на останнє місце відхилено");
 }
 finally
 {

@@ -1,10 +1,12 @@
 using FitnessClub.Application.Common.Events;
+using FitnessClub.Application.Common.Persistence;
 using FitnessClub.Application.Membership;
 using FitnessClub.Application.Notifications;
 using FitnessClub.Application.Training;
 using FitnessClub.Infrastructure.Integration;
 using FitnessClub.Infrastructure.Messaging;
 using FitnessClub.Infrastructure.Persistence;
+using FitnessClub.Infrastructure.Persistence.Repositories;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 
@@ -18,11 +20,12 @@ public static class DependencyInjection
         // Singleton: системний час
         services.AddSingleton(TimeProvider.System);
 
-        // Scoped: DbContext і все, що працює з ним, — один екземпляр на HTTP-запит
+        // Scoped: DbContext, репозиторії та Unit of Work — один екземпляр на запит
         services.AddDbContext<FitnessDbContext>(o => o.UseSqlite(connectionString));
-        services.AddScoped<IMemberStore, SqliteMemberStore>();
-        services.AddScoped<IClassStore, SqliteClassStore>();
-        services.AddScoped<INotificationStore, SqliteNotificationStore>();
+        services.AddScoped<IMemberRepository, MemberRepository>();
+        services.AddScoped<IGroupClassRepository, GroupClassRepository>();
+        services.AddScoped<INotificationRepository, NotificationRepository>();
+        services.AddScoped<IUnitOfWork, EfUnitOfWork>();
         services.AddScoped<IMembershipGateway, MembershipGateway>(); // залежить від Scoped IMembershipStatus
 
         // Singleton: шина подій і журнал подій
