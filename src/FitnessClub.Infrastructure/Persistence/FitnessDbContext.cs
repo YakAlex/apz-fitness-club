@@ -1,4 +1,5 @@
 using FitnessClub.Domain.Membership;
+using FitnessClub.Domain.Notifications;
 using FitnessClub.Domain.Training;
 using Microsoft.EntityFrameworkCore;
 
@@ -9,6 +10,7 @@ public sealed class FitnessDbContext(DbContextOptions<FitnessDbContext> options)
 {
     public DbSet<Member> Members => Set<Member>();
     public DbSet<GroupClass> Classes => Set<GroupClass>();
+    public DbSet<Notification> Notifications => Set<Notification>();
 
     protected override void OnModelCreating(ModelBuilder model)
     {
@@ -42,5 +44,11 @@ public sealed class FitnessDbContext(DbContextOptions<FitnessDbContext> options)
         booking.Property(b => b.Id).ValueGeneratedNever();
         // Між контекстами немає зовнішнього ключа: Training зберігає лише MemberId
         booking.HasIndex("ClassId", nameof(Booking.MemberId)).IsUnique();
+
+        // --- Контекст Notifications ---
+        var notification = model.Entity<Notification>();
+        notification.HasKey(n => n.Id);
+        notification.Property(n => n.Text).HasMaxLength(500);
+        notification.HasIndex(n => n.MemberId);
     }
 }

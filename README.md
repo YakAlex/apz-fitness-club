@@ -14,12 +14,26 @@
 |---|---|---|
 | **Membership** | учасники клубу та їхні абонементи | `Member` (корінь агрегату), `Subscription`, `PersonName`, `Email`, `MembershipPlan` |
 | **Training** | розклад групових занять і записи на них | `GroupClass` (корінь агрегату), `Booking`, `ClassTitle` |
+| **Notifications** | сповіщення учасників у відповідь на події інших контекстів | `Notification` |
 
 Training не знає моделі `Member`: у записі на заняття зберігається лише `MemberId`. Контексти взаємодіють через контракти:
 
 - `IMembershipStatus` (Application/Membership) — публічний контракт Membership: «чи має учасник дійсний абонемент на дату»;
 - `IMembershipGateway` (Application/Training) — потреба Training, сформульована його термінами: «чи може учасник відвідати заняття»;
 - `MembershipGateway` (Infrastructure/Integration) — адаптер, що з'єднує ці контракти.
+
+## Події (Event-Driven Design)
+
+Після успішного збереження сервіси публікують подію через `IEventBus`. Ініціатор не знає, хто на неї реагує: обробники (`IEventHandler<T>`) реєструються в контейнері, а `InProcessEventBus` знаходить і викликає їх.
+
+| Подія | Producer | Consumers |
+|---|---|---|
+| `MemberRegistered` | `MemberService.Register` | `WelcomeNotificationHandler`, `EventLogHandler` |
+| `SubscriptionPurchased` | `MemberService.BuySubscription` | `SubscriptionNotificationHandler`, `EventLogHandler` |
+| `ClassBooked` | `ClassService.Book` | `BookingConfirmationHandler`, `EventLogHandler` |
+| `BookingCancelled` | `ClassService.CancelBooking` | `BookingCancelledHandler`, `EventLogHandler` |
+
+Обробники сповіщень належать окремому контексту **Notifications** (сповіщення учасника, `GET /api/members/{id}/notifications`). `EventLogHandler<T>` — узагальнений обробник, що записує кожну подію в журнал застосунку.
 
 ## Бізнес-правила
 
@@ -40,7 +54,7 @@ Training не знає моделі `Member`: у записі на занятт�
 |---|---|---|
 | `FitnessClub.Domain` | агрегати, Value Objects, бізнес-правила | — |
 | `FitnessClub.Application` | сценарії (`MemberService`, `ClassService`), контракти збереження, DTO | Domain |
-| `FitnessClub.Infrastructure` | EF Core + SQLite, реалізації сховищ, адаптер між контекстами | Application |
+| `FitnessClub.Infrastructure` | EF Core + SQLite, реалізації сховищ, адаптер між контекстами, шина подій | Application |
 | `FitnessClub.WebApi` | контролери, обробка помилок, реєстрація залежностей | Application, Infrastructure |
 
 ## Запуск
@@ -52,6 +66,8 @@ dotnet run --project src/FitnessClub.WebApi --launch-profile FitnessClub
 ```
 
 Swagger UI: http://localhost:5090/swagger. Сценарії через HTTP (у другому терміналі): `./demo.ps1`.
+
+БД `fitness.db` створюється автоматично (`EnsureCreated`); після зміни моделі даних її треба видалити.
 
 Перевірки доменних правил і збереження:
 
@@ -70,5 +86,6 @@ dotnet run --project tests/FitnessClub.Checks
 | `POST /api/classes` | нове заняття `{"title":"...","coach":"...","startsAt":"...","durationMinutes":60,"capacity":10}` |
 | `POST /api/classes/{id}/bookings` | запис `{"memberId":"..."}` |
 | `DELETE /api/classes/{id}/bookings/{memberId}` | скасування запису |
+| `GET /api/members/{id}/notifications` | сповіщення учасника |
 
 Помилки: 400 — порушення бізнес-правила, 404 — об'єкт не знайдено, 409 — конфлікт (дубль пошти, одночасна зміна).

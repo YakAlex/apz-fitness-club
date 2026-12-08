@@ -1,8 +1,14 @@
+using FitnessClub.Application.Common.Events;
 using FitnessClub.Application.Membership;
+using FitnessClub.Application.Membership.Events;
+using FitnessClub.Application.Notifications;
+using FitnessClub.Application.Notifications.Handlers;
 using FitnessClub.Application.Training;
+using FitnessClub.Application.Training.Events;
 using FitnessClub.Domain.Membership;
 using FitnessClub.Domain.Training;
 using FitnessClub.Infrastructure.Integration;
+using FitnessClub.Infrastructure.Messaging;
 using FitnessClub.Infrastructure.Persistence;
 using FitnessClub.WebApi.Middleware;
 using Microsoft.EntityFrameworkCore;
@@ -24,6 +30,18 @@ builder.Services.AddScoped<IMembershipStatus>(sp => sp.GetRequiredService<Member
 builder.Services.AddScoped<IClassStore, SqliteClassStore>();
 builder.Services.AddScoped<IMembershipGateway, MembershipGateway>();
 builder.Services.AddScoped<ClassService>();
+
+// Контекст Notifications
+builder.Services.AddScoped<INotificationStore, SqliteNotificationStore>();
+builder.Services.AddScoped<NotificationService>();
+
+// Шина подій і обробники
+builder.Services.AddScoped<IEventBus, InProcessEventBus>();
+builder.Services.AddScoped(typeof(IEventHandler<>), typeof(EventLogHandler<>)); // журнал для всіх подій
+builder.Services.AddScoped<IEventHandler<MemberRegistered>, WelcomeNotificationHandler>();
+builder.Services.AddScoped<IEventHandler<SubscriptionPurchased>, SubscriptionNotificationHandler>();
+builder.Services.AddScoped<IEventHandler<ClassBooked>, BookingConfirmationHandler>();
+builder.Services.AddScoped<IEventHandler<BookingCancelled>, BookingCancelledHandler>();
 
 builder.Services.AddControllers();
 builder.Services.AddEndpointsApiExplorer();

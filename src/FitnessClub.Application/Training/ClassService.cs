@@ -1,11 +1,13 @@
 using FitnessClub.Application.Common;
+using FitnessClub.Application.Common.Events;
+using FitnessClub.Application.Training.Events;
 using FitnessClub.Domain.Common;
 using FitnessClub.Domain.Training;
 
 namespace FitnessClub.Application.Training;
 
 // Сценарії контексту Training: розклад занять і записи учасників
-public sealed class ClassService(IClassStore store, IMembershipGateway membership, TimeProvider clock)
+public sealed class ClassService(IClassStore store, IMembershipGateway membership, IEventBus events, TimeProvider clock)
 {
     private DateTime Now => clock.GetLocalNow().DateTime;
 
@@ -32,6 +34,8 @@ public sealed class ClassService(IClassStore store, IMembershipGateway membershi
             throw new DomainRuleException("Учасник не має дійсного абонемента на дату заняття.");
         groupClass.Book(memberId, Now);
         await store.Save(ct);
+        await events.Publish(new ClassBooked(groupClass.Id, groupClass.Title.Value, groupClass.StartsAt,
+            memberId, groupClass.FreePlaces, Now), ct);
         return ToDto(groupClass);
     }
 
@@ -40,6 +44,8 @@ public sealed class ClassService(IClassStore store, IMembershipGateway membershi
         var groupClass = await Load(classId, ct);
         groupClass.CancelBooking(memberId, Now);
         await store.Save(ct);
+        await events.Publish(new BookingCancelled(groupClass.Id, groupClass.Title.Value, groupClass.StartsAt,
+            memberId, Now), ct);
         return ToDto(groupClass);
     }
 

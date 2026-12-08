@@ -47,3 +47,10 @@ Send Post '/api/members' @{ fullName = 'Інший Тарас'; email = $m.email
 
 Write-Host '9. Неіснуюче заняття -> очікуємо 404'
 Send Get "/api/classes/$([guid]::NewGuid())" | Out-Null
+
+Write-Host '10. Скасування запису'
+$c = Send Delete "/api/classes/$($c.id)/bookings/$($m.id)"
+Write-Host "  вільних місць: $($c.freePlaces)"
+
+Write-Host '11. Сповіщення учасника (створені обробниками подій)'
+Send Get "/api/members/$($m.id)/notifications" | ForEach-Object { Write-Host "  - $($_.text)" }

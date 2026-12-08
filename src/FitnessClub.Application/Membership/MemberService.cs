@@ -1,13 +1,16 @@
 using FitnessClub.Application.Common;
+using FitnessClub.Application.Common.Events;
+using FitnessClub.Application.Membership.Events;
 using FitnessClub.Domain.Common;
 using FitnessClub.Domain.Membership;
 
 namespace FitnessClub.Application.Membership;
 
 // Сценарії контексту Membership
-public sealed class MemberService(IMemberStore store, TimeProvider clock) : IMembershipStatus
+public sealed class MemberService(IMemberStore store, IEventBus events, TimeProvider clock) : IMembershipStatus
 {
-    private DateOnly Today => DateOnly.FromDateTime(clock.GetLocalNow().DateTime);
+    private DateTime Now => clock.GetLocalNow().DateTime;
+    private DateOnly Today => DateOnly.FromDateTime(Now);
 
     public async Task<IReadOnlyList<MemberDto>> List(CancellationToken ct = default) =>
         (await store.List(ct)).Select(ToDto).ToArray();
@@ -23,6 +26,8 @@ public sealed class MemberService(IMemberStore store, TimeProvider clock) : IMem
             throw new ConflictException("Учасник з такою електронною поштою вже зареєстрований.");
         await store.Add(member, ct);
         await store.Save(ct);
+        // Подія публікується лише після успішного збереження
+        await events.Publish(new MemberRegistered(member.Id, member.Name.Value, Now), ct);
         return ToDto(member);
     }
 
@@ -32,8 +37,10 @@ public sealed class MemberService(IMemberStore store, TimeProvider clock) : IMem
             throw new DomainRuleException("Невідомий тип абонемента. Допустимі: Monthly, Quarterly, Annual.");
 
         var member = await Load(memberId, ct);
-        member.BuySubscription(parsedPlan, startDate ?? Today, Today); // правила перевіряє Domain
+        var subscription = member.BuySubscription(parsedPlan, startDate ?? Today, Today); // правила перевіряє Domain
         await store.Save(ct);
+        await events.Publish(new SubscriptionPurchased(member.Id, subscription.Plan.ToString(),
+            subscription.StartDate, subscription.EndDate, Now), ct);
         return ToDto(member);
     }
 
