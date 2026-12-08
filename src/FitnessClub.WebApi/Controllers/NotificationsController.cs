@@ -5,7 +5,7 @@ namespace FitnessClub.WebApi.Controllers;
 
 [ApiController]
 [Route("api/members/{memberId:guid}/notifications")]
-public sealed class NotificationsController(NotificationService notifications) : ControllerBase
+public sealed class NotificationsController(INotificationReader notifications) : ControllerBase
 {
     [HttpGet]
     public Task<IReadOnlyList<NotificationDto>> GetForMember(Guid memberId, CancellationToken ct) =>

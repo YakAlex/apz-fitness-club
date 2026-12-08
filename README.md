@@ -12,7 +12,7 @@
 
 | Контекст | Відповідальність | Модель |
 |---|---|---|
-| **Membership** | учасники клубу та їхні абонементи | `Member` (корінь агрегату), `Subscription`, `PersonName`, `Email`, `MembershipPlan` |
+| **Membership** | учасники клубу та їхні абонементи | `Member` (корінь агрегату), `Subscription`, `PersonName`, `Email`, ієрархія типів `MembershipPlan` |
 | **Training** | розклад групових занять і записи на них | `GroupClass` (корінь агрегату), `Booking`, `ClassTitle` |
 | **Notifications** | сповіщення учасників у відповідь на події інших контекстів | `Notification` |
 
@@ -40,6 +40,7 @@ Training не знає моделі `Member`: у записі на занятт�
 **Membership**
 - ім'я учасника — 2–100 символів, пошта коректна й унікальна;
 - абонемент: Monthly / Quarterly / Annual (1 / 3 / 12 місяців), не можна оформити заднім числом;
+- термін дії визначає сам тип абонемента (клас-нащадок `MembershipPlan`); перелік доступних типів — `IMembershipPlanCatalog`;
 - абонементи одного учасника не перетинаються в часі.
 
 **Training**
@@ -53,9 +54,19 @@ Training не знає моделі `Member`: у записі на занятт�
 | Проєкт | Відповідальність | Залежить від |
 |---|---|---|
 | `FitnessClub.Domain` | агрегати, Value Objects, бізнес-правила | — |
-| `FitnessClub.Application` | сценарії (`MemberService`, `ClassService`), контракти збереження, DTO | Domain |
-| `FitnessClub.Infrastructure` | EF Core + SQLite, реалізації сховищ, адаптер між контекстами, шина подій | Application |
-| `FitnessClub.WebApi` | контролери, обробка помилок, реєстрація залежностей | Application, Infrastructure |
+| `FitnessClub.Application` | сценарії та їхні інтерфейси (`IMemberService`, `IClassService`), контракти збереження, DTO, `AddApplication()` | Domain |
+| `FitnessClub.Infrastructure` | EF Core + SQLite, реалізації сховищ, адаптер між контекстами, шина подій, `AddInfrastructure()` | Application |
+| `FitnessClub.WebApi` | контролери, обробники винятків, початкові дані, точка складання | Application, Infrastructure |
+
+## Принципи SOLID
+
+| Принцип | Де застосовано |
+|---|---|
+| SRP | `MemberService` — лише сценарії; статус абонемента для інших контекстів — `MembershipStatusService`; перетворення в DTO — `MemberMapper`, `ClassMapper`; початкові дані — `DemoDataSeeder`; реєстрація залежностей — `AddApplication()` / `AddInfrastructure()` |
+| OCP | новий тип абонемента — новий клас-нащадок `MembershipPlan` і реєстрація в `AddApplication()`; новий тип помилки — новий нащадок `ErrorResponseHandler<T>` |
+| LSP | `MembershipPlan.EndDateFor` гарантує контракт (кінець не раніше початку) для всіх нащадків; обробники помилок взаємозамінні як `IExceptionHandler` |
+| ISP | `NotificationService` надає вузькі контракти: `INotificationSender` для обробників подій, `INotificationReader` для контролера |
+| DIP | контролери залежать від `IMemberService`, `IClassService`, `INotificationReader`; обробники — від `INotificationSender`; `MemberService` — від `IMembershipPlanCatalog` |
 
 ## Запуск
 
@@ -69,7 +80,7 @@ Swagger UI: http://localhost:5090/swagger. Сценарії через HTTP (у 
 
 БД `fitness.db` створюється автоматично (`EnsureCreated`); після зміни моделі даних її треба видалити.
 
-Перевірки доменних правил і збереження:
+Перевірки доменних правил, принципів SOLID і збереження:
 
 ```powershell
 dotnet run --project tests/FitnessClub.Checks

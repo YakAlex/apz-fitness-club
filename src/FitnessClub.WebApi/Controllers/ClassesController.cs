@@ -6,7 +6,7 @@ namespace FitnessClub.WebApi.Controllers;
 
 [ApiController]
 [Route("api/classes")]
-public sealed class ClassesController(ClassService classes) : ControllerBase
+public sealed class ClassesController(IClassService classes) : ControllerBase
 {
     [HttpGet]
     public Task<IReadOnlyList<ClassDto>> GetAll(CancellationToken ct) => classes.List(ct);

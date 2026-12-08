@@ -1,16 +1,18 @@
+using FitnessClub.Application;
 using FitnessClub.Application.Common;
 using FitnessClub.Application.Common.Events;
 using FitnessClub.Application.Membership;
 using FitnessClub.Application.Membership.Events;
+using FitnessClub.Application.Membership.Plans;
 using FitnessClub.Application.Notifications;
 using FitnessClub.Application.Notifications.Handlers;
 using FitnessClub.Application.Training;
 using FitnessClub.Application.Training.Events;
 using FitnessClub.Domain.Common;
 using FitnessClub.Domain.Membership;
+using FitnessClub.Domain.Membership.Plans;
 using FitnessClub.Domain.Training;
-using FitnessClub.Infrastructure.Integration;
-using FitnessClub.Infrastructure.Messaging;
+using FitnessClub.Infrastructure;
 using FitnessClub.Infrastructure.Persistence;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
@@ -43,14 +45,26 @@ var today = DateOnly.FromDateTime(now);
 Reject(() => new PersonName(" A "), "Закоротке ім'я відхилено");
 Reject(() => new Email("olena.example.com"), "Пошта без @ відхилена");
 Check(new Email(" Olena@Example.com ") == new Email("olena@example.com"), "Value Object Email: нормалізація і рівність за значенням");
+MembershipPlan monthly = new MonthlyPlan(), quarterly = new QuarterlyPlan(), annual = new AnnualPlan();
 var member = new Member(new PersonName("Олена Коваль"), new Email("olena@example.com"), today);
-Reject(() => member.BuySubscription(MembershipPlan.Monthly, today.AddDays(-1), today), "Абонемент заднім числом відхилено");
-var sub = member.BuySubscription(MembershipPlan.Monthly, today, today);
+Reject(() => member.BuySubscription(monthly, today.AddDays(-1), today), "Абонемент заднім числом відхилено");
+var sub = member.BuySubscription(monthly, today, today);
 Check(sub.EndDate == new DateOnly(2027, 1, 7), "Місячний абонемент діє до 07.01.2027");
 Check(member.HasActiveSubscription(today) && !member.HasActiveSubscription(today.AddMonths(2)), "Активність абонемента за датою");
-Reject(() => member.BuySubscription(MembershipPlan.Annual, today.AddDays(10), today), "Перетин абонементів заборонено");
-member.BuySubscription(MembershipPlan.Quarterly, sub.EndDate.AddDays(1), today);
+Reject(() => member.BuySubscription(annual, today.AddDays(10), today), "Перетин абонементів заборонено");
+member.BuySubscription(quarterly, sub.EndDate.AddDays(1), today);
 Check(member.Subscriptions.Count == 2, "Наступний абонемент після закінчення поточного прийнято");
+
+// --- SOLID: типи абонементів ---
+// OCP: новий тип (тижневий пробний) додано класом-нащадком, Member і Subscription не змінювались
+var trial = new Member(new PersonName("Пробний Учасник"), new Email("trial@example.com"), today);
+Check(trial.BuySubscription(new TrialWeekPlan(), today, today).EndDate == today.AddDays(6), "OCP: новий тип абонемента працює без змін агрегату");
+// LSP: базовий клас перевіряє контракт, тож некоректний нащадок не зіпсує стан агрегату
+try { trial.BuySubscription(new BrokenPlan(), today.AddMonths(1), today); throw new Exception("FAIL: некоректний тип прийнято"); }
+catch (InvalidOperationException) { Check(trial.Subscriptions.Count == 1, "LSP: тип, що порушує контракт EndDateFor, відхилено базовим класом"); }
+var catalog = new MembershipPlanCatalog([monthly, quarterly, annual]);
+Check(catalog.Get(" monthly ") is MonthlyPlan && catalog.Get("ANNUAL").Code == "Annual", "Каталог знаходить тип без урахування регістру");
+Reject(() => catalog.Get("1"), "Числовий код типу відхилено, як і до рефакторингу");
 
 // --- Domain: контекст Training ---
 var title = new ClassTitle("Пілатес");
@@ -69,28 +83,20 @@ Check(groupClass.Bookings.Count == 0, "Скасування вчасно зві�
 Reject(() => groupClass.Book(Guid.NewGuid(), now.AddHours(3)), "Запис після початку заняття відхилено");
 
 
-// --- Application + Infrastructure: тимчасова БД SQLite і контейнер залежностей, як у WebApi ---
+// --- DIP: обробник залежить від абстракції INotificationSender, тому перевіряється без БД ---
+var sender = new FakeSender();
+await new WelcomeNotificationHandler(sender).Handle(new MemberRegistered(Guid.NewGuid(), "Олена Коваль", now), default);
+Check(sender.Texts.Single().StartsWith("Вітаємо у фітнес-клубі, Олена Коваль"), "DIP: обробник події працює з підставною реалізацією відправника");
+
+// --- Application + Infrastructure: тимчасова БД SQLite і ті самі реєстрації, що й у WebApi ---
 var file = Path.Combine(Path.GetTempPath(), $"fitness-check-{Guid.NewGuid():N}.db");
 var options = new DbContextOptionsBuilder<FitnessDbContext>().UseSqlite($"Data Source={file};Pooling=False").Options;
 var published = new List<IEvent>();
 var services = new ServiceCollection();
 services.AddLogging();
-services.AddDbContext<FitnessDbContext>(o => o.UseSqlite($"Data Source={file};Pooling=False"));
-services.AddSingleton<TimeProvider>(new FixedClock(now));
-services.AddScoped<IMemberStore, SqliteMemberStore>();
-services.AddScoped<MemberService>();
-services.AddScoped<IMembershipStatus>(sp => sp.GetRequiredService<MemberService>());
-services.AddScoped<IClassStore, SqliteClassStore>();
-services.AddScoped<IMembershipGateway, MembershipGateway>();
-services.AddScoped<ClassService>();
-services.AddScoped<INotificationStore, SqliteNotificationStore>();
-services.AddScoped<NotificationService>();
-services.AddScoped<IEventBus, InProcessEventBus>();
-services.AddScoped(typeof(IEventHandler<>), typeof(EventLogHandler<>));
-services.AddScoped<IEventHandler<MemberRegistered>, WelcomeNotificationHandler>();
-services.AddScoped<IEventHandler<SubscriptionPurchased>, SubscriptionNotificationHandler>();
-services.AddScoped<IEventHandler<ClassBooked>, BookingConfirmationHandler>();
-services.AddScoped<IEventHandler<BookingCancelled>, BookingCancelledHandler>();
+services.AddApplication();
+services.AddInfrastructure($"Data Source={file};Pooling=False");
+services.AddSingleton<TimeProvider>(new FixedClock(now)); // замінює системний час
 // Додатковий обробник лише для перевірок: запам'ятовує всі опубліковані події
 services.AddSingleton(published);
 services.AddScoped(typeof(IEventHandler<>), typeof(RecordingHandler<>));
@@ -104,8 +110,8 @@ try
     {
         var sp = scope.ServiceProvider;
         await sp.GetRequiredService<FitnessDbContext>().Database.EnsureCreatedAsync();
-        var members = sp.GetRequiredService<MemberService>();
-        var classes = sp.GetRequiredService<ClassService>();
+        var members = sp.GetRequiredService<IMemberService>();
+        var classes = sp.GetRequiredService<IClassService>();
 
         olenaId = (await members.Register("Олена Коваль", "olena@example.com")).Id;
         ivanId = (await members.Register("Іван Петренко", "ivan@example.com")).Id;
@@ -117,7 +123,15 @@ try
         await members.BuySubscription(olenaId, "monthly", null);
         var purchased = published.OfType<SubscriptionPurchased>().Single();
         Check(purchased.MemberId == olenaId && purchased.EndDate == new DateOnly(2027, 1, 7), "Подія SubscriptionPurchased містить термін дії");
-        await RejectAsync<DomainRuleException>(() => members.BuySubscription(olenaId, "Weekly", null), "Невідомий тип абонемента відхилено");
+        try { await members.BuySubscription(olenaId, "Weekly", null); throw new Exception("FAIL: невідомий тип прийнято"); }
+        catch (DomainRuleException e)
+        {
+            Check(e.Message == "Невідомий тип абонемента. Допустимі: Monthly, Quarterly, Annual.", "Невідомий тип абонемента відхилено з тим самим повідомленням");
+        }
+
+        var status = sp.GetRequiredService<IMembershipStatus>();
+        Check(await status.HasActiveSubscription(olenaId, today, default) && !await status.HasActiveSubscription(ivanId, today, default)
+            && !await status.HasActiveSubscription(Guid.NewGuid(), today, default), "SRP: статус абонемента надає окремий MembershipStatusService");
 
         classId = (await classes.Schedule("Функціональний тренінг", "Андрій Мельник", now.AddDays(1), 60, 2)).Id;
         var booked = await classes.Book(classId, olenaId);
@@ -131,9 +145,9 @@ try
     using (var scope = provider.CreateScope())
     {
         var sp = scope.ServiceProvider;
-        var members = sp.GetRequiredService<MemberService>();
-        var classes = sp.GetRequiredService<ClassService>();
-        var notifications = sp.GetRequiredService<NotificationService>();
+        var members = sp.GetRequiredService<IMemberService>();
+        var classes = sp.GetRequiredService<IClassService>();
+        var notifications = sp.GetRequiredService<INotificationReader>();
 
         Check((await classes.Get(classId)).MemberIds.SequenceEqual([olenaId]), "Запис зберігся після нового DbContext");
         Check((await members.Get(olenaId)).HasActiveSubscription, "Абонемент зберігся в БД");
@@ -183,6 +197,30 @@ sealed class RecordingHandler<TEvent>(List<IEvent> log) : IEventHandler<TEvent> 
     public Task Handle(TEvent @event, CancellationToken ct)
     {
         log.Add(@event);
+        return Task.CompletedTask;
+    }
+}
+
+// Тип абонемента, якого немає в застосунку: показує розширення без зміни наявного коду (OCP)
+sealed class TrialWeekPlan() : MembershipPlan("TrialWeek")
+{
+    protected override DateOnly CalculateEndDate(DateOnly startDate) => startDate.AddDays(6);
+}
+
+// Некоректний нащадок: кінець раніше за початок (порушення LSP, яке ловить базовий клас)
+sealed class BrokenPlan() : MembershipPlan("Broken")
+{
+    protected override DateOnly CalculateEndDate(DateOnly startDate) => startDate.AddDays(-1);
+}
+
+// Підставна реалізація відправника сповіщень
+sealed class FakeSender : INotificationSender
+{
+    public List<string> Texts { get; } = [];
+
+    public Task Send(Guid memberId, string text, DateTime createdAt, CancellationToken ct)
+    {
+        Texts.Add(text);
         return Task.CompletedTask;
     }
 }

@@ -7,7 +7,7 @@ namespace FitnessClub.WebApi.Controllers;
 // Контролер лише приймає HTTP-запит і делегує сценарій Application
 [ApiController]
 [Route("api/members")]
-public sealed class MembersController(MemberService members) : ControllerBase
+public sealed class MembersController(IMemberService members) : ControllerBase
 {
     [HttpGet]
     public Task<IReadOnlyList<MemberDto>> GetAll(CancellationToken ct) => members.List(ct);

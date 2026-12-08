@@ -26,7 +26,7 @@ public sealed class FitnessDbContext(DbContextOptions<FitnessDbContext> options)
         var subscription = model.Entity<Subscription>();
         subscription.HasKey(s => s.Id);
         subscription.Property(s => s.Id).ValueGeneratedNever();
-        subscription.Property(s => s.Plan).HasConversion<string>().HasMaxLength(20);
+        subscription.Property(s => s.Plan).HasMaxLength(20); // код типу абонемента
 
         // --- Контекст Training ---
         var groupClass = model.Entity<GroupClass>();

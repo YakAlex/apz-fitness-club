@@ -4,7 +4,7 @@ using FitnessClub.Application.Membership.Events;
 namespace FitnessClub.Application.Notifications.Handlers;
 
 // Реакція на оформлення абонемента: сповіщення з терміном дії
-public sealed class SubscriptionNotificationHandler(NotificationService notifications) : IEventHandler<SubscriptionPurchased>
+public sealed class SubscriptionNotificationHandler(INotificationSender notifications) : IEventHandler<SubscriptionPurchased>
 {
     public Task Handle(SubscriptionPurchased e, CancellationToken ct) =>
         notifications.Send(e.MemberId,

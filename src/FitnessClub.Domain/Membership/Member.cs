@@ -1,4 +1,5 @@
 using FitnessClub.Domain.Common;
+using FitnessClub.Domain.Membership.Plans;
 
 namespace FitnessClub.Domain.Membership;
 
@@ -26,16 +27,17 @@ public sealed class Member : Entity
     // Оформлення абонемента з перевіркою правил
     public Subscription BuySubscription(MembershipPlan plan, DateOnly startDate, DateOnly today)
     {
-        if (!Enum.IsDefined(plan))
+        if (plan is null)
             throw new DomainRuleException("Невідомий тип абонемента.");
         if (startDate < today)
             throw new DomainRuleException("Абонемент не можна оформити заднім числом.");
 
-        var endDate = Subscription.CalculateEnd(plan, startDate);
+        // Термін дії визначає тип абонемента
+        var endDate = plan.EndDateFor(startDate);
         if (_subscriptions.Any(s => s.Overlaps(startDate, endDate)))
             throw new DomainRuleException("Новий абонемент перетинається з уже оформленим.");
 
-        var subscription = new Subscription(plan, startDate);
+        var subscription = new Subscription(plan.Code, startDate, endDate);
         _subscriptions.Add(subscription);
         return subscription;
     }

@@ -4,7 +4,7 @@ using FitnessClub.Application.Training.Events;
 namespace FitnessClub.Application.Notifications.Handlers;
 
 // Реакція на запис: підтвердження учаснику
-public sealed class BookingConfirmationHandler(NotificationService notifications) : IEventHandler<ClassBooked>
+public sealed class BookingConfirmationHandler(INotificationSender notifications) : IEventHandler<ClassBooked>
 {
     public Task Handle(ClassBooked e, CancellationToken ct) =>
         notifications.Send(e.MemberId,
