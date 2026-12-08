@@ -54,7 +54,7 @@ Training не знає моделі `Member`: у записі на занятт�
 | Проєкт | Відповідальність | Залежить від |
 |---|---|---|
 | `FitnessClub.Domain` | агрегати, Value Objects, бізнес-правила | — |
-| `FitnessClub.Application` | сценарії та їхні інтерфейси (`IMemberService`, `IClassService`), контракти збереження, DTO, `AddApplication()` | Domain |
+| `FitnessClub.Application` | сценарії та їхні інтерфейси (`IMemberService`, `IClassService`), контракти збереження, команди й DTO, профілі AutoMapper, `AddApplication()` | Domain |
 | `FitnessClub.Infrastructure` | EF Core + SQLite, репозиторії та `EfUnitOfWork`, адаптер між контекстами, шина подій, `AddInfrastructure()` | Application |
 | `FitnessClub.WebApi` | контролери, обробники винятків, початкові дані, точка складання | Application, Infrastructure |
 
@@ -62,7 +62,7 @@ Training не знає моделі `Member`: у записі на занятт�
 
 | Принцип | Де застосовано |
 |---|---|
-| SRP | `MemberService` — лише сценарії; статус абонемента для інших контекстів — `MembershipStatusService`; перетворення в DTO — `MemberMapper`, `ClassMapper`; початкові дані — `DemoDataSeeder`; реєстрація залежностей — `AddApplication()` / `AddInfrastructure()` |
+| SRP | `MemberService` — лише сценарії; статус абонемента для інших контекстів — `MembershipStatusService`; перетворення в DTO — профілі AutoMapper (`MembershipProfile`, `TrainingProfile`); початкові дані — `DemoDataSeeder`; реєстрація залежностей — `AddApplication()` / `AddInfrastructure()` |
 | OCP | новий тип абонемента — новий клас-нащадок `MembershipPlan` і реєстрація в `AddApplication()`; новий тип помилки — новий нащадок `ErrorResponseHandler<T>` |
 | LSP | `MembershipPlan.EndDateFor` гарантує контракт (кінець не раніше початку) для всіх нащадків; обробники помилок взаємозамінні як `IExceptionHandler` |
 | ISP | `NotificationService` надає вузькі контракти: `INotificationSender` для обробників подій, `INotificationReader` для контролера |
@@ -82,6 +82,30 @@ Training не знає моделі `Member`: у записі на занятт�
 
 Репозиторії самі нічого не записують: сценарій виконує доменну дію, а потім викликає `IUnitOfWork.SaveChanges`.
 
+## DTO і мапінг (AutoMapper)
+
+Контролери приймають команди й повертають DTO з `FitnessClub.Application`; доменні сутності за межі прикладного шару не виходять. Для кожної операції — свій DTO з потрібними їй полями:
+
+| Операція | Вхід | Вихід |
+|---|---|---|
+| список учасників | — | `MemberListItemDto[]` (без пошти та історії абонементів) |
+| учасник, реєстрація, абонемент | `RegisterMemberCommand`, `BuySubscriptionCommand` | `MemberDetailsDto` з колекцією `SubscriptionDto` |
+| розклад | — | `ClassListItemDto[]` |
+| заняття, планування, скасування запису | `ScheduleClassCommand` | `ClassDetailsDto` з колекцією `BookingDto` |
+| запис на заняття | `BookClassCommand` | `BookingConfirmationDto` |
+| сповіщення | — | `NotificationDto[]` |
+
+Правила перетворення описано в профілях (`AutoMapper` 17):
+
+- `ValueObjectsProfile` — `PersonName`, `Email`, `ClassTitle` → `string` для всіх DTO;
+- `MembershipProfile` — колекція абонементів у хронологічному порядку; `HasActiveSubscription` і `ActiveUntil` обчислюють резолвери з `TimeProvider`;
+- `TrainingProfile` — обчислюване поле `EndsAt`; `BookingConfirmationDto` заповнюється сплющенням (`ClassTitle` ← `Class.Title`);
+- `NotificationsProfile` — поля збігаються за іменами.
+
+Зворотного мапінгу DTO → сутність немає: агрегати створюються лише конструкторами й методами Domain, щоб діяли бізнес-правила. Конфігурацію мапінгу перевіряє `AssertConfigurationIsValid()` під час запуску.
+
+AutoMapper 17 розповсюджується за ліцензією RPL-1.5 або комерційною; без ліцензійного ключа його дозволено використовувати для розробки й навчання. Версія 14 (остання під MIT) має відомі вразливості, тому не використовується.
+
 ## Впровадження залежностей
 
 Усі залежності передаються через конструктор, контейнер налаштовують `AddApplication()` і `AddInfrastructure()`. Під час запуску контейнер перевіряє граф (`ValidateOnBuild`, `ValidateScopes`).
@@ -90,7 +114,7 @@ Training не знає моделі `Member`: у записі на занятт�
 |---|---|---|
 | Singleton | `TimeProvider`, типи абонементів і `IMembershipPlanCatalog`, `IEventBus`, `EventLogHandler<T>`, обробники винятків | без стану або незмінні, спільні для всього застосунку |
 | Scoped | `FitnessDbContext`, репозиторії, `IUnitOfWork`, `MembershipGateway`, сценарії (`IMemberService`, `IClassService`, `IMembershipStatus`), `NotificationService`, обробники сповіщень, `DemoDataSeeder` | працюють з одним `DbContext` у межах запиту |
-| Transient | `IMemberMapper`, `IClassMapper` | легкі, без стану, створюються під кожне звернення |
+| Transient | `IMapper`, резолвери AutoMapper (конфігурація мапінгу — Singleton) | легкі, без стану, створюються під кожне звернення |
 
 `InProcessEventBus` (Singleton) не утримує Scoped-обробники: для кожної події він відкриває власну область DI.
 
@@ -106,7 +130,7 @@ Swagger UI: http://localhost:5090/swagger. Сценарії через HTTP (у 
 
 БД `fitness.db` створюється автоматично (`EnsureCreated`); після зміни моделі даних її треба видалити.
 
-Перевірки доменних правил, принципів SOLID і збереження:
+Перевірки доменних правил, принципів SOLID, мапінгу та збереження:
 
 ```powershell
 dotnet run --project tests/FitnessClub.Checks

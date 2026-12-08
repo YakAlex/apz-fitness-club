@@ -1,3 +1,4 @@
+using AutoMapper;
 using FitnessClub.Application;
 using FitnessClub.Application.Common;
 using FitnessClub.Application.Common.Events;
@@ -84,7 +85,6 @@ groupClass.CancelBooking(memberA, now);
 Check(groupClass.Bookings.Count == 0, "Скасування вчасно звільняє місце");
 Reject(() => groupClass.Book(Guid.NewGuid(), now.AddHours(3)), "Запис після початку заняття відхилено");
 
-
 // --- DIP: обробник залежить від абстракції INotificationSender, тому перевіряється без БД ---
 var sender = new FakeSender();
 await new WelcomeNotificationHandler(sender).Handle(new MemberRegistered(Guid.NewGuid(), "Олена Коваль", now), default);
@@ -119,11 +119,39 @@ using (var scope2 = provider.CreateScope())
         "Scoped: репозиторії та Unit of Work одного запиту працюють з одним DbContext");
     Check(ReferenceEquals(a.GetRequiredService<INotificationSender>(), a.GetRequiredService<INotificationReader>()),
         "INotificationSender і INotificationReader — один NotificationService у межах запиту");
-    Check(!ReferenceEquals(a.GetRequiredService<IMemberMapper>(), a.GetRequiredService<IMemberMapper>()),
-        "Transient: мапер створюється під кожне звернення");
+    Check(!ReferenceEquals(a.GetRequiredService<IMapper>(), a.GetRequiredService<IMapper>())
+        && ReferenceEquals(a.GetRequiredService<IConfigurationProvider>(), b.GetRequiredService<IConfigurationProvider>()),
+        "Transient: IMapper створюється під кожне звернення, конфігурація мапінгу — спільний Singleton");
     Check(ReferenceEquals(a.GetRequiredService<IEventBus>(), b.GetRequiredService<IEventBus>())
         && ReferenceEquals(a.GetRequiredService<IMembershipPlanCatalog>(), b.GetRequiredService<IMembershipPlanCatalog>()),
         "Singleton: шина подій і каталог типів спільні для всіх запитів");
+}
+
+// --- DTO та AutoMapper ---
+provider.GetRequiredService<IConfigurationProvider>().AssertConfigurationIsValid();
+Check(true, "Конфігурація AutoMapper коректна: кожна властивість кожного DTO має джерело");
+using (var scope = provider.CreateScope())
+{
+    var mapper = scope.ServiceProvider.GetRequiredService<IMapper>();
+    var anna = new Member(new PersonName("Анна Бойко"), new Email("Anna.Boiko@Example.com"), today);
+    anna.BuySubscription(monthly, today.AddMonths(2), today); // спершу пізніший, щоб перевірити порядок
+    var current = anna.BuySubscription(monthly, today, today);
+    var details = mapper.Map<MemberDetailsDto>(anna);
+    Check(details.FullName == "Анна Бойко" && details.Email == "anna.boiko@example.com",
+        "Value Object -> string: PersonName і Email перетворено конвертерами");
+    Check(details.Subscriptions.Select(x => x.StartDate).SequenceEqual([today, today.AddMonths(2)]),
+        "Колекція: абонементи перетворено на вкладені SubscriptionDto у хронологічному порядку");
+    Check(details.HasActiveSubscription && details.ActiveUntil == current.EndDate,
+        "Резолвери обчислили статус і дату закінчення абонемента за TimeProvider");
+    var row = mapper.Map<IReadOnlyList<MemberListItemDto>>(new[] { anna }).Single();
+    Check(row.ActiveUntil == current.EndDate && typeof(MemberListItemDto).GetProperty("Email") is null
+        && typeof(MemberListItemDto).GetProperty("Subscriptions") is null,
+        "DTO списку містить лише потрібні поля: без пошти та історії абонементів");
+    var yogaClass = new GroupClass(new ClassTitle("Йога"), "Ірина Савчук", now.AddDays(1), 90, 10, now);
+    var yogaBooking = yogaClass.Book(Guid.NewGuid(), now);
+    var card = mapper.Map<ClassDetailsDto>(yogaClass);
+    Check(card.Title == "Йога" && card.EndsAt == now.AddDays(1).AddMinutes(90) && card.Bookings.Single().MemberId == yogaBooking.MemberId,
+        "Заняття -> DTO: обчислюване поле EndsAt і вкладена колекція записів");
 }
 
 int Count<T>() where T : IEvent => published.OfType<T>().Count();
@@ -137,17 +165,17 @@ try
         var members = sp.GetRequiredService<IMemberService>();
         var classes = sp.GetRequiredService<IClassService>();
 
-        olenaId = (await members.Register("Олена Коваль", "olena@example.com")).Id;
-        ivanId = (await members.Register("Іван Петренко", "ivan@example.com")).Id;
+        olenaId = (await members.Register(new RegisterMemberCommand("Олена Коваль", "olena@example.com"))).Id;
+        ivanId = (await members.Register(new RegisterMemberCommand("Іван Петренко", "ivan@example.com"))).Id;
         Check(Count<MemberRegistered>() == 2 && published.OfType<MemberRegistered>().First().MemberId == olenaId,
             "Подія MemberRegistered опублікована для кожного нового учасника");
-        await RejectAsync<ConflictException>(() => members.Register("Інша Олена", "OLENA@example.com"), "Дубль пошти -> конфлікт");
+        await RejectAsync<ConflictException>(() => members.Register(new RegisterMemberCommand("Інша Олена", "OLENA@example.com")), "Дубль пошти -> конфлікт");
         Check(Count<MemberRegistered>() == 2, "Відхилена реєстрація не породжує подію");
 
-        await members.BuySubscription(olenaId, "monthly", null);
+        await members.BuySubscription(olenaId, new BuySubscriptionCommand("monthly", null));
         var purchased = published.OfType<SubscriptionPurchased>().Single();
         Check(purchased.MemberId == olenaId && purchased.EndDate == new DateOnly(2027, 1, 7), "Подія SubscriptionPurchased містить термін дії");
-        try { await members.BuySubscription(olenaId, "Weekly", null); throw new Exception("FAIL: невідомий тип прийнято"); }
+        try { await members.BuySubscription(olenaId, new BuySubscriptionCommand("Weekly", null)); throw new Exception("FAIL: невідомий тип прийнято"); }
         catch (DomainRuleException e)
         {
             Check(e.Message == "Невідомий тип абонемента. Допустимі: Monthly, Quarterly, Annual.", "Невідомий тип абонемента відхилено з тим самим повідомленням");
@@ -157,13 +185,15 @@ try
         Check(await status.HasActiveSubscription(olenaId, today, default) && !await status.HasActiveSubscription(ivanId, today, default)
             && !await status.HasActiveSubscription(Guid.NewGuid(), today, default), "SRP: статус абонемента надає окремий MembershipStatusService");
 
-        classId = (await classes.Schedule("Функціональний тренінг", "Андрій Мельник", now.AddDays(1), 60, 2)).Id;
-        var booked = await classes.Book(classId, olenaId);
-        Check(booked.MemberIds.Contains(olenaId), "Учасник з абонементом записався (взаємодія контекстів)");
+        classId = (await classes.Schedule(new ScheduleClassCommand("Функціональний тренінг", "Андрій Мельник", now.AddDays(1), 60, 2))).Id;
+        var booked = await classes.Book(classId, new BookClassCommand(olenaId));
+        Check(booked.MemberId == olenaId, "Учасник з абонементом записався (взаємодія контекстів)");
+        Check(booked.ClassId == classId && booked.ClassTitle == "Функціональний тренінг" && booked.ClassFreePlaces == 1,
+            "Сплющення: ClassId, ClassTitle, ClassFreePlaces заповнено з вкладеного заняття за іменами");
         var bookedEvent = published.OfType<ClassBooked>().Single();
         Check(bookedEvent.ClassId == classId && bookedEvent.MemberId == olenaId && bookedEvent.FreePlaces == 1,
             "Подія ClassBooked опублікована з актуальною кількістю місць");
-        await RejectAsync<DomainRuleException>(() => classes.Book(classId, ivanId), "Учасник без абонемента не може записатися");
+        await RejectAsync<DomainRuleException>(() => classes.Book(classId, new BookClassCommand(ivanId)), "Учасник без абонемента не може записатися");
         Check(Count<ClassBooked>() == 1, "Відхилений запис не породжує подію");
     }
     using (var scope = provider.CreateScope())
@@ -173,7 +203,7 @@ try
         var classes = sp.GetRequiredService<IClassService>();
         var notifications = sp.GetRequiredService<INotificationReader>();
 
-        Check((await classes.Get(classId)).MemberIds.SequenceEqual([olenaId]), "Запис зберігся після нового DbContext");
+        Check((await classes.Get(classId)).Bookings.Select(b => b.MemberId).SequenceEqual([olenaId]), "Запис зберігся після нового DbContext");
         Check((await members.Get(olenaId)).HasActiveSubscription, "Абонемент зберігся в БД");
 
         // Обробники подій контексту Notifications створили сповіщення
@@ -188,8 +218,8 @@ try
         Check(await sp.GetRequiredService<FitnessDbContext>().Set<Booking>().CountAsync() == 0,
             "Скасований запис видалено з БД, а не залишено без заняття");
 
-        await classes.Book(classId, olenaId);
-        await RejectAsync<DomainRuleException>(() => classes.Book(classId, olenaId), "Правила діють після завантаження з БД");
+        await classes.Book(classId, new BookClassCommand(olenaId));
+        await RejectAsync<DomainRuleException>(() => classes.Book(classId, new BookClassCommand(olenaId)), "Правила діють після завантаження з БД");
         await RejectAsync<NotFoundException>(() => classes.Get(Guid.NewGuid()), "Відсутнє заняття -> 404");
     }
     // --- Repository + Unit of Work ---

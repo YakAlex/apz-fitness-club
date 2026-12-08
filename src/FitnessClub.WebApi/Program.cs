@@ -31,6 +31,9 @@ builder.Services.AddSwaggerGen();
 
 var app = builder.Build();
 
+// Перевірка конфігурації AutoMapper під час запуску
+app.Services.GetRequiredService<AutoMapper.IConfigurationProvider>().AssertConfigurationIsValid();
+
 using (var scope = app.Services.CreateScope())
     scope.ServiceProvider.GetRequiredService<DemoDataSeeder>().Seed();
 

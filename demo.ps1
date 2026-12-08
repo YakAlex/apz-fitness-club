@@ -33,11 +33,11 @@ Send Post "/api/members/$($m.id)/subscriptions" @{ plan = 'Weekly' } | Out-Null
 
 Write-Host '5. Оформлення місячного абонемента'
 $m = Send Post "/api/members/$($m.id)/subscriptions" @{ plan = 'Monthly' }
-Write-Host "  абонемент: $($m.subscriptions[0].plan) $($m.subscriptions[0].startDate) - $($m.subscriptions[0].endDate)"
+Write-Host "  абонемент: $($m.subscriptions[0].plan) $($m.subscriptions[0].startDate) - $($m.subscriptions[0].endDate), чинний до: $($m.activeUntil)"
 
 Write-Host '6. Запис з абонементом -> успіх'
-$c = Send Post "/api/classes/$($c.id)/bookings" @{ memberId = $m.id }
-Write-Host "  вільних місць: $($c.freePlaces), учасники: $($c.memberIds -join ', ')"
+$b = Send Post "/api/classes/$($c.id)/bookings" @{ memberId = $m.id }
+Write-Host "  заняття: $($b.classTitle), вільних місць: $($b.classFreePlaces), учасник: $($b.memberId)"
 
 Write-Host '7. Повторний запис -> очікуємо 400'
 Send Post "/api/classes/$($c.id)/bookings" @{ memberId = $m.id } | Out-Null
@@ -53,7 +53,11 @@ Send Get "/api/classes/$([guid]::NewGuid())" | Out-Null
 
 Write-Host '11. Скасування запису'
 $c = Send Delete "/api/classes/$($c.id)/bookings/$($m.id)"
-Write-Host "  вільних місць: $($c.freePlaces)"
+Write-Host "  вільних місць: $($c.freePlaces), записів: $(@($c.bookings).Count)"
 
 Write-Host '12. Сповіщення учасника (створені обробниками подій)'
 Send Get "/api/members/$($m.id)/notifications" | ForEach-Object { Write-Host "  - $($_.text)" }
+
+Write-Host '13. Рядок списку учасників (окремий DTO: без пошти та історії абонементів)'
+$row = Send Get '/api/members' | Where-Object { $_.id -eq $m.id }
+Write-Host "  поля: $($row.PSObject.Properties.Name -join ', ')"

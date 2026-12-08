@@ -46,7 +46,7 @@ public sealed class GroupClass : Entity
     }
 
     // Запис на заняття; агрегат захищає місткість і унікальність запису
-    public void Book(Guid memberId, DateTime now)
+    public Booking Book(Guid memberId, DateTime now)
     {
         if (memberId == Guid.Empty)
             throw new DomainRuleException("Потрібен ідентифікатор учасника.");
@@ -57,8 +57,10 @@ public sealed class GroupClass : Entity
         if (FreePlaces <= 0)
             throw new DomainRuleException("На занятті немає вільних місць.");
 
-        _bookings.Add(new Booking(memberId, now));
+        var booking = new Booking(memberId, now);
+        _bookings.Add(booking);
         Version++;
+        return booking;
     }
 
     // Скасування запису не пізніше ніж за 2 години до початку

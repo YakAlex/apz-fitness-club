@@ -22,9 +22,8 @@ public static class DependencyInjection
         services.AddSingleton<MembershipPlan, AnnualPlan>();
         services.AddSingleton<IMembershipPlanCatalog, MembershipPlanCatalog>();
 
-        // Transient: мапери без стану
-        services.AddTransient<IMemberMapper, MemberMapper>();
-        services.AddTransient<IClassMapper, ClassMapper>();
+        // AutoMapper: профілі та резолвери з цієї збірки
+        services.AddAutoMapper(_ => { }, typeof(DependencyInjection).Assembly);
 
         // Scoped: сервіси працюють з БД у межах одного запиту
         services.AddScoped<IMemberService, MemberService>();
