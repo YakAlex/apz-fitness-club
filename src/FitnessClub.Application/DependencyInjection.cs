@@ -32,7 +32,8 @@ public static class DependencyInjection
         // Scoped: сервіси працюють з БД у межах одного запиту
         services.AddScoped<IMemberService, MemberService>();
         services.AddScoped<IMembershipStatus, MembershipStatusService>();
-        services.AddScoped<IClassService, ClassService>();
+        services.AddScoped<ClassService>();
+        services.AddScoped<IClassService, CachedClassService>(); // читання занять через кеш
 
         // Один NotificationService на запит під двома інтерфейсами
         services.AddScoped<NotificationService>();

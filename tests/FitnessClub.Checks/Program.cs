@@ -1,6 +1,9 @@
+using System.Diagnostics;
+using System.Text.Json;
 using AutoMapper;
 using FitnessClub.Application;
 using FitnessClub.Application.Common;
+using FitnessClub.Application.Common.Caching;
 using FitnessClub.Application.Common.Events;
 using FitnessClub.Application.Common.Persistence;
 using FitnessClub.Application.Membership;
@@ -100,6 +103,8 @@ services.AddLogging();
 services.AddApplication();
 services.AddInfrastructure($"Data Source={file};Pooling=False");
 services.AddSingleton<TimeProvider>(new FixedClock(now)); // замінює системний час
+var cache = new FakeCache();
+services.AddSingleton<ICacheStore>(cache); // кеш у пам'яті замість Memcached
 // Додатковий обробник лише для перевірок: запам'ятовує всі опубліковані події
 services.AddSingleton(published);
 services.AddScoped(typeof(IEventHandler<>), typeof(RecordingHandler<>));
@@ -292,6 +297,40 @@ try
             "Атомарність: через помилку не збережено жодної зміни операції");
     }
 
+    // --- Кешування ---
+    using (var scope = provider.CreateScope())
+    {
+        var classes = scope.ServiceProvider.GetRequiredService<IClassService>();
+        var classKey = CachedClassService.ClassKey(pilates.Id);
+        Check(classes is CachedClassService, "Сервіс занять підключено через кешувальну обгортку");
+        var hits = cache.Hits;
+        var firstRead = await classes.Get(pilates.Id);
+        var secondRead = await classes.Get(pilates.Id);
+        Check(cache.Contains(classKey) && cache.Hits == hits + 1 && secondRead.FreePlaces == firstRead.FreePlaces && secondRead.Title == "Пілатес",
+            "Картка заняття: перше читання з БД і запис у кеш, друге — з кешу");
+        await classes.List();
+        Check(cache.Ttls[classKey] == TimeSpan.FromSeconds(60) && cache.Ttls[CachedClassService.ScheduleKey] == TimeSpan.FromMinutes(5),
+            "Записи кешу мають обмежений TTL: картка 60 с, розклад 5 хв");
+        await classes.Book(pilates.Id, new BookClassCommand(olenaId));
+        Check(!cache.Contains(classKey) && !cache.Contains(CachedClassService.ScheduleKey),
+            "Інвалідація: після запису ключі заняття й розкладу видалено з кешу");
+        Check((await classes.Get(pilates.Id)).FreePlaces == 7, "Після інвалідації картка читається з БД з актуальною кількістю місць");
+        cache.Down = true;
+        Check((await classes.Get(pilates.Id)).Bookings.Count == 1 && (await classes.List()).Any(c => c.Id == pilates.Id),
+            "Кеш недоступний: розклад і картка читаються з БД (fallback)");
+        cache.Down = false;
+    }
+    // Справжній клієнт Memcached, але сервера на порту 1 немає
+    await using (var noServer = new ServiceCollection().AddLogging().AddInfrastructure("Data Source=:memory:", "127.0.0.1", 1).BuildServiceProvider())
+    {
+        var store = noServer.GetRequiredService<ICacheStore>();
+        Check(await store.Get<List<string>>("class:1") is null, "Сервер кешу недоступний: Get повертає null замість винятку");
+        var timer = Stopwatch.StartNew();
+        await store.Get<List<string>>("class:2");
+        await store.Set("class:2", new List<string> { "значення" }, TimeSpan.FromSeconds(10));
+        Check(timer.Elapsed < TimeSpan.FromMilliseconds(100), "Після збою кеш не опитується, наступні запити не чекають тайм-аут");
+    }
+
     // Два запити одночасно прочитали заняття з останнім вільним місцем
     await using var first = new FitnessDbContext(options);
     await using var second = new FitnessDbContext(options);
@@ -347,6 +386,39 @@ sealed class FakeSender : INotificationSender
     public Task Send(Guid memberId, string text, DateTime createdAt, CancellationToken ct)
     {
         Texts.Add(text);
+        return Task.CompletedTask;
+    }
+}
+
+// Підставний кеш у пам'яті: зберігає JSON, як і Memcached, і рахує влучання
+sealed class FakeCache : ICacheStore
+{
+    private readonly Dictionary<string, string> items = [];
+    public Dictionary<string, TimeSpan> Ttls { get; } = [];
+    public int Hits { get; private set; }
+    public bool Down { get; set; } // імітація недоступного сервера кешу
+    public bool Contains(string key) => items.ContainsKey(key);
+
+    public Task<T?> Get<T>(string key) where T : class
+    {
+        if (Down || !items.TryGetValue(key, out var json)) return Task.FromResult<T?>(null);
+        Hits++;
+        return Task.FromResult(JsonSerializer.Deserialize<T>(json));
+    }
+
+    public Task Set<T>(string key, T value, TimeSpan ttl) where T : class
+    {
+        if (!Down)
+        {
+            items[key] = JsonSerializer.Serialize(value);
+            Ttls[key] = ttl;
+        }
+        return Task.CompletedTask;
+    }
+
+    public Task Remove(params string[] keys)
+    {
+        foreach (var key in keys) items.Remove(key);
         return Task.CompletedTask;
     }
 }

@@ -1,4 +1,5 @@
 ﻿# Демонстрація сценаріїв через HTTP-запити до запущеного API (dotnet run --project src/FitnessClub.WebApi)
+# Для кроків 16-19 має працювати Memcached на 127.0.0.1:11211
 param([string]$BaseUrl = 'http://localhost:5090')
 $ErrorActionPreference = 'Stop'
 
@@ -19,6 +20,25 @@ function Send($Method, $Path, $Body) {
         Write-Host "  HTTP $([int]$_.Exception.Response.StatusCode): $msg" -ForegroundColor Yellow
         foreach ($e in $errors) { Write-Host "    $($e.Name): $($e.Value -join ' ')" -ForegroundColor Yellow }
     }
+}
+
+# Читає запис прямо з Memcached мета-командою mg: залишок TTL і значення
+function Show-Cache($Key) {
+    $tcp = New-Object Net.Sockets.TcpClient('127.0.0.1', 11211)
+    $stream = $tcp.GetStream()
+    $cmd = [Text.Encoding]::ASCII.GetBytes("mg $Key t v`r`n")
+    $stream.Write($cmd, 0, $cmd.Length)
+    $reader = New-Object IO.StreamReader($stream, [Text.Encoding]::UTF8)
+    $head = $reader.ReadLine() # "VA <розмір> t<секунд>" або "EN", якщо ключа немає
+    $name = $Key -replace '([0-9a-f]{8})-[0-9a-f-]{27}', '$1...' # скорочений id для виводу
+    $text = "$name - немає"
+    if ($head.StartsWith('VA')) {
+        $value = $reader.ReadLine() | ConvertFrom-Json
+        $data = if ($value -is [array]) { "занять: $($value.Count)" } else { "FreePlaces=$($value.FreePlaces)" }
+        $text = "$name - є, TTL $(($head -split ' t')[1]) с, $data"
+    }
+    $tcp.Close()
+    return $text
 }
 
 Write-Host '1. Реєстрація учасника (Membership)'
@@ -73,3 +93,25 @@ Send Get "/api/members/$($m.id)/notifications" | ForEach-Object { Write-Host "  
 Write-Host '15. Рядок списку учасників (окремий DTO: без пошти та історії абонементів)'
 $row = Send Get '/api/members' | Where-Object { $_.id -eq $m.id }
 Write-Host "  поля: $($row.PSObject.Properties.Name -join ', ')"
+
+Write-Host '16. Картка заняття: перше читання - з БД, результат кладеться в Memcached'
+$key = "class:$($c.id)"
+Write-Host "  до читання:    $(Show-Cache $key)"
+$card = Send Get "/api/classes/$($c.id)"
+Write-Host "  після читання: $(Show-Cache $key)"
+
+Write-Host '17. Повторне читання - з кешу (у журналі сервера: Кеш: влучання, без SQL-запиту)'
+$card = Send Get "/api/classes/$($c.id)"
+Write-Host "  вільних місць: $($card.freePlaces)"
+
+Write-Host '18. Запис на заняття - кеш картки й розкладу інвалідовано'
+Send Get '/api/classes' | Out-Null
+Write-Host "  до запису:    $(Show-Cache $key)"
+Write-Host "                $(Show-Cache 'classes:schedule')"
+Send Post "/api/classes/$($c.id)/bookings" @{ memberId = $m.id } | Out-Null
+Write-Host "  після запису: $(Show-Cache $key)"
+Write-Host "                $(Show-Cache 'classes:schedule')"
+
+Write-Host '19. Нове читання - з БД, дані актуальні'
+$card = Send Get "/api/classes/$($c.id)"
+Write-Host "  вільних місць: $($card.freePlaces); $(Show-Cache $key)"
